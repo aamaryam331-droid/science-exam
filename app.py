@@ -9,10 +9,28 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# إضافة تنسيقات CSS لحظر النسخ وتجميل الواجهة والعداد
+# 1. إدارة حالة الاختبار (Session State)
+if 'started' not in st.session_state:
+    st.session_state.started = False
+if 'current_index' not in st.session_state:
+    st.session_state.current_index = 0
+if 'score' not in st.session_state:
+    st.session_state.score = 0
+if 'end_time' not in st.session_state:
+    st.session_state.end_time = None
+if 'cheated' not in st.session_state:
+    st.session_state.cheated = False
+
+# استقبل إشارة الغش القادمة من الـ JavaScript (مخفية في رابط الـ URL)
+query_params = st.query_params
+if "violation" in query_params and query_params["violation"] == "true":
+    st.session_state.cheated = True
+
+# 2. حقن كود الحماية المتقدم (CSS + JavaScript) لمنع الغش والنسخ ومراقبة ملء الشاشة
 st.markdown("""
     <style>
-    body {
+    /* منع تحديد النصوص أو نسخ الأسئلة */
+    body, .stApp {
         -webkit-user-select: none;
         -moz-user-select: none;
         -ms-user-select: none;
@@ -35,9 +53,41 @@ st.markdown("""
         border: 1px solid #dee2e6;
     }
     </style>
+
+    <script>
+    // عند تفعيل الاختبار، نراقب وضع ملء الشاشة وتغيير التبويبات
+    function checkSecurity() {
+        // إذا خرج الطالب من وضع ملء الشاشة
+        if (!document.fullscreenElement && !document.webkitFullscreenElement && !document.mozFullScreenElement && !document.msFullscreenElement) {
+            triggerViolation();
+        }
+    }
+
+    function triggerViolation() {
+        // نتحقق أولاً إن كان الاختبار شغالاً فعلياً في المتصفح لتجنب التنبيهات الخاطئة في واجهة البدء
+        if (window.location.href.includes("started=true")) {
+            // نغير الرابط لنرسل إشارة للبايثون بأن الطالب خالف القوانين
+            window.parent.postMessage({type: 'streamlit:set_query_params', query_params: {violation: 'true'}}, '*');
+            window.location.search = "?violation=true";
+        }
+    }
+
+    // ربط الأحداث بمجرد تحرك الماوس أو خروج الشاشة
+    document.addEventListener('fullscreenchange', checkSecurity);
+    document.addEventListener('webkitfullscreenchange', checkSecurity);
+    document.addEventListener('mozfullscreenchange', checkSecurity);
+    document.addEventListener('MSFullscreenChange', checkSecurity);
+    
+    // إذا حاول يغير التبويب أو يفتح نافذة ثانية للبحث
+    document.addEventListener('visibilitychange', function() {
+        if (document.hidden) {
+            triggerViolation();
+        }
+    });
+    </script>
 """, unsafe_allow_html=True)
 
-# مصفوفة الأسئلة المحدثة (25 سؤالاً شاملاً بناءً على هيكل العلوم المرفق)
+# مصفوفة الأسئلة (25 سؤالاً)
 questions = [
     {"q": "Which statement best describes particles in a solid?", "options": ["Particles move freely past each other.", "Particles can be compressed into a smaller space.", "Particles take the shape of their container.", "Particles are packed closely together."], "answer": 3},
     {"q": "Which state of matter has a definite volume but changes its shape to match its container?", "options": ["Liquid", "Solid", "Plasma", "Gas"], "answer": 0},
@@ -66,53 +116,59 @@ questions = [
     {"q": "Using fewer materials to produce less waste in the first place represents which action?", "options": ["Reduce", "Reuse", "Recycle", "Restore"], "answer": 0}
 ]
 
-# إدارة حالة الاختبار (Session State)
-if 'started' not in st.session_state:
-    st.session_state.started = False
-if 'current_index' not in st.session_state:
-    st.session_state.current_index = 0
-if 'score' not in st.session_state:
-    st.session_state.score = 0
-if 'end_time' not in st.session_state:
-    st.session_state.end_time = None
+# 3. شاشة قفل الأمن الفورية في حال رصد مخالفة أو خروج
+if st.session_state.cheated:
+    st.error("🚨 تـنـبـيـه أمنـي نـظـامـي")
+    st.subheader("تم إلغاء وضع ملء الشاشة أثناء الاختبار.")
+    st.markdown("""
+    **لقد قمت بمغادرة وضع ملء الشاشة أو تصفح نافذة أخرى أثناء سير الاختبار.**
+    
+    حسب التعليمات الوزارية، تم إنهاء جلستك الحالية وإلغاء الاختبار فوراً لحماية نزاهة التقييم.
+    """)
+    if st.button("إعادة تحميل الاختبار والبدء من جديد 🔄"):
+        st.query_params.clear()
+        st.session_state.started = False
+        st.session_state.current_index = 0
+        st.session_state.score = 0
+        st.session_state.cheated = False
+        st.rerun()
 
-# واجهة البدء والتعليمات الوزارية
-if not st.session_state.started:
+# 4. واجهة البدء والتعليمات
+elif not st.session_state.started:
     st.title("🏛️ بوابة الاختبارات الوزارية التجريبية")
     st.subheader("مرحباً بك في نظام التقييم المحاكي للاختبارات الرسمية")
     
     st.warning(f"""
-    **تعليمات هامة جداً قبل البدء:**
-    * عدد أسئلة الاختبار: **{len(questions)} سؤالاً** من متعدد.
-    * الوقت المتاح: **ساعتان (120 دقيقة)** كاملة.
-    * يرجى الضغط على زر **(F11)** فور البدء لتفعيل وضع ملء الشاشة الكامل لحظر أي مشتتات.
-    * يمنع الخروج أو مغادرة نافذة الاختبار لعدم إبطال الجلسة.
+    **تعليمات هامة جداً قبل البدء لتجنب قفل الاختبار:**
+    * عدد أسئلة الاختبار: **{len(questions)} سؤالاً** من متعدد | الوقت المتاح: **ساعتان**.
+    * **شرط أساسي:** يجب عليك الضغط على زر **(F11)** في لوحة المفاتيح فوراً بعد الضغط على زر البدء لتفعيل وضع ملء الشاشة.
+    * 🚨 **تحذير:** أي محاولة للخروج من ملء الشاشة، أو فتح قوقل للبحث، أو تغيير التبويب ستؤدي إلى **إلغاء الاختبار فوراً وبشكل تلقائي!**
     """)
     
     if st.button("بدء الاختبار الآن", type="primary"):
         st.session_state.started = True
-        st.session_state.end_time = time.time() + (2 * 60 * 60)  # ساعتان بالثواني (120 دقيقة)
+        st.session_state.end_time = time.time() + (2 * 60 * 60) # ساعتان
+        st.query_params.clear()
+        # إضافة حيلة صغيرة في الرابط ليعرف الـ JS أن الاختبار بدأ ويراقب الشاشة
+        st.query_params["started"] = "true" 
         st.rerun()
 
-# واجهة سير الاختبار النشط
+# 5. واجهة سير الاختبار النشط
 elif st.session_state.started and st.session_state.current_index < len(questions):
     
-    # حساب وعرض الوقت المتبقي تلقائياً عند تحديث الصفحة
     remaining_time = int(st.session_state.end_time - time.time())
     
     if remaining_time <= 0:
-        st.error("🚨 انتهى وقت الاختبار المخصص (ساعتان)!")
+        st.error("🚨 انتهى وقت الاختبار المخصص!")
         st.session_state.current_index = len(questions)
         st.rerun()
     
-    # تنسيق العداد الرقمي: ساعات : دقائق : ثواني
     hours, rem = divmod(remaining_time, 3600)
     mins, secs = divmod(rem, 60)
     st.markdown(f"<div class='timer-text'>الوقت المتبقي: {hours:02d}:{mins:02d}:{secs:02d}</div>", unsafe_allow_html=True)
     
     st.write("---")
     
-    # عرض معلومات وتطور السؤال الحالي
     idx = st.session_state.current_index
     q_data = questions[idx]
     
@@ -121,7 +177,6 @@ elif st.session_state.started and st.session_state.current_index < len(questions
     
     st.subheader(q_data["q"])
     
-    # الخيارات المتاحة
     selected_option = st.radio(
         "اختر الإجابة الصحيحة المعبرة عن السؤال:",
         q_data["options"],
@@ -130,12 +185,10 @@ elif st.session_state.started and st.session_state.current_index < len(questions
     )
     
     st.write("")
-    # تحديد نص الزر النهائي أو الانتقالي
     button_label = "السؤال التالي ➡️" if idx < len(questions) - 1 else "إنهاء الاختبار وحساب النتيجة 🏁"
     
     if st.button(button_label):
         if selected_option is not None:
-            # التحقق من الإجابة وحساب النتيجة
             selected_idx = q_data["options"].index(selected_option)
             if selected_idx == q_data["answer"]:
                 st.session_state.score += 1
@@ -145,7 +198,7 @@ elif st.session_state.started and st.session_state.current_index < len(questions
         else:
             st.error("يرجى تحديد اختيار واحد أولاً لتتمكن من الانتقال.")
 
-# واجهة النتيجة الكلية والنهائية للاختبار
+# 6. واجهة النتيجة الكلية والنهائية للاختبار
 else:
     st.title("🏆 تم اكتمال الاختبار بنجاح")
     st.write("---")
@@ -163,9 +216,10 @@ else:
     if percentage >= 50:
         st.success("أحسنت! لقد اجتزت التقييم بنجاح ومطابق لمعايير الوزارة.")
     else:
-        st.error("تنبيه: نتيجتك أقل من درجة النجاح المطلوبة (50%). يرجى مراجعة الهيكل جيداً.")
+        st.error("تنبيه: نتيجتك أقل من درجة النجاح المطلوبة (50%).")
         
     if st.button("إعادة محاولة الاختبار من جديد"):
+        st.query_params.clear()
         st.session_state.started = False
         st.session_state.current_index = 0
         st.session_state.score = 0
