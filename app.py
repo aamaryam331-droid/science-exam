@@ -21,15 +21,21 @@ if 'end_time' not in st.session_state:
 if 'cheated' not in st.session_state:
     st.session_state.cheated = False
 
-# استقبل إشارة الغش القادمة من الـ JavaScript (مخفية في رابط الـ URL)
+# استقبال إشارات الـ JavaScript
 query_params = st.query_params
 if "violation" in query_params and query_params["violation"] == "true":
     st.session_state.cheated = True
 
-# 2. حقن كود الحماية المتقدم (CSS + JavaScript) لمنع الغش والنسخ ومراقبة ملء الشاشة
+if "go_to_quiz" in query_params and query_params["go_to_quiz"] == "true" and not st.session_state.started:
+    st.session_state.started = True
+    st.session_state.end_time = time.time() + (2 * 60 * 60) # ساعتان
+    st.query_params.clear()
+    st.query_params["in_quiz"] = "true"
+    st.rerun()
+
+# 2. حقن التنسيقات وكود ملء الشاشة الفوري المربوط بنقرة الزر
 st.markdown("""
     <style>
-    /* منع تحديد النصوص أو نسخ الأسئلة */
     body, .stApp {
         -webkit-user-select: none;
         -moz-user-select: none;
@@ -52,33 +58,59 @@ st.markdown("""
         border-radius: 10px;
         border: 1px solid #dee2e6;
     }
+    /* تصميم مخصص لزر البدء الفوري لملء الشاشة */
+    .custom-start-btn {
+        display: block;
+        width: 100%;
+        background-color: #28a745;
+        color: white;
+        border: none;
+        padding: 12px;
+        font-size: 18px;
+        font-weight: bold;
+        border-radius: 8px;
+        cursor: pointer;
+        text-align: center;
+        margin-top: 20px;
+    }
+    .custom-start-btn:hover {
+        background-color: #218838;
+    }
     </style>
 
     <script>
-    // عند تفعيل الاختبار، نراقب وضع ملء الشاشة وتغيير التبويبات
+    // دالة لتشغيل ملء الشاشة فوراً عند نقر الزر
+    function startQuizAndFullscreen() {
+        var docEl = window.parent.document.documentElement;
+        if (docEl.requestFullscreen) { docEl.requestFullscreen(); }
+        else if (docEl.mozRequestFullScreen) { docEl.mozRequestFullScreen(); }
+        else if (docEl.webkitRequestFullscreen) { docEl.webkitRequestFullscreen(); }
+        else if (docEl.msRequestFullscreen) { docEl.msRequestFullscreen(); }
+        
+        // إرسال إشارة للبايثون لبدء عرض الأسئلة
+        setTimeout(function(){
+            window.parent.postMessage({type: 'streamlit:set_query_params', query_params: {go_to_quiz: 'true'}}, '*');
+        }, 300);
+    }
+
+    // مراقبة الخروج من ملء الشاشة أو تغيير التبويب أثناء الاختبار
     function checkSecurity() {
-        // إذا خرج الطالب من وضع ملء الشاشة
         if (!document.fullscreenElement && !document.webkitFullscreenElement && !document.mozFullScreenElement && !document.msFullscreenElement) {
             triggerViolation();
         }
     }
 
     function triggerViolation() {
-        // نتحقق أولاً إن كان الاختبار شغالاً فعلياً في المتصفح لتجنب التنبيهات الخاطئة في واجهة البدء
-        if (window.location.href.includes("started=true")) {
-            // نغير الرابط لنرسل إشارة للبايثون بأن الطالب خالف القوانين
+        if (window.location.href.includes("in_quiz=true")) {
             window.parent.postMessage({type: 'streamlit:set_query_params', query_params: {violation: 'true'}}, '*');
-            window.location.search = "?violation=true";
         }
     }
 
-    // ربط الأحداث بمجرد تحرك الماوس أو خروج الشاشة
     document.addEventListener('fullscreenchange', checkSecurity);
     document.addEventListener('webkitfullscreenchange', checkSecurity);
     document.addEventListener('mozfullscreenchange', checkSecurity);
     document.addEventListener('MSFullscreenChange', checkSecurity);
     
-    // إذا حاول يغير التبويب أو يفتح نافذة ثانية للبحث
     document.addEventListener('visibilitychange', function() {
         if (document.hidden) {
             triggerViolation();
@@ -87,7 +119,7 @@ st.markdown("""
     </script>
 """, unsafe_allow_html=True)
 
-# مصفوفة الأسئلة (25 سؤالاً)
+# مصفوفة الأسئلة الـ 25
 questions = [
     {"q": "Which statement best describes particles in a solid?", "options": ["Particles move freely past each other.", "Particles can be compressed into a smaller space.", "Particles take the shape of their container.", "Particles are packed closely together."], "answer": 3},
     {"q": "Which state of matter has a definite volume but changes its shape to match its container?", "options": ["Liquid", "Solid", "Plasma", "Gas"], "answer": 0},
@@ -116,16 +148,16 @@ questions = [
     {"q": "Using fewer materials to produce less waste in the first place represents which action?", "options": ["Reduce", "Reuse", "Recycle", "Restore"], "answer": 0}
 ]
 
-# 3. شاشة قفل الأمن الفورية في حال رصد مخالفة أو خروج
+# 3. شاشة الحظر الأمني القسري
 if st.session_state.cheated:
     st.error("🚨 تـنـبـيـه أمنـي نـظـامـي")
     st.subheader("تم إلغاء وضع ملء الشاشة أثناء الاختبار.")
     st.markdown("""
     **لقد قمت بمغادرة وضع ملء الشاشة أو تصفح نافذة أخرى أثناء سير الاختبار.**
     
-    حسب التعليمات الوزارية، تم إنهاء جلستك الحالية وإلغاء الاختبار فوراً لحماية نزاهة التقييم.
+    حسب التعليمات الوزارية، تم إنهاء جلستك الحالية وإلغاء جلستك فوراً لحماية نزاهة التقييم.
     """)
-    if st.button("إعادة تحميل الاختبار والبدء من جديد 🔄"):
+    if st.button("إعادة تحميل الصفحة والبدء من جديد 🔄"):
         st.query_params.clear()
         st.session_state.started = False
         st.session_state.current_index = 0
@@ -133,25 +165,20 @@ if st.session_state.cheated:
         st.session_state.cheated = False
         st.rerun()
 
-# 4. واجهة البدء والتعليمات
+# 4. واجهة التعليمات مع زر البدء الجافاسكربتي الفوري
 elif not st.session_state.started:
     st.title("🏛️ بوابة الاختبارات الوزارية التجريبية")
     st.subheader("مرحباً بك في نظام التقييم المحاكي للاختبارات الرسمية")
     
     st.warning(f"""
-    **تعليمات هامة جداً قبل البدء لتجنب قفل الاختبار:**
-    * عدد أسئلة الاختبار: **{len(questions)} سؤالاً** من متعدد | الوقت المتاح: **ساعتان**.
-    * **شرط أساسي:** يجب عليك الضغط على زر **(F11)** في لوحة المفاتيح فوراً بعد الضغط على زر البدء لتفعيل وضع ملء الشاشة.
-    * 🚨 **تحذير:** أي محاولة للخروج من ملء الشاشة، أو فتح قوقل للبحث، أو تغيير التبويب ستؤدي إلى **إلغاء الاختبار فوراً وبشكل تلقائي!**
+    **تعليمات هامة جداً قبل البدء لتجنب قفل النظام:**
+    * عدد الأسئلة: **{len(questions)} سؤالاً** | الوقت المتاح: **ساعتان (120 دقيقة)**.
+    * 🚨 بمجرد ضغطك على الزر الأخضر بالأسفل، **ستمتد الشاشة بالكامل تلقائياً فوراً**.
+    * أي محاولة للخروج من وضع ملء الشاشة (الضغط على Esc)، أو تغيير التبويب للبحث، ستؤدي إلى **إلغاء اختبارك وظهور شاشة التحذير الأمني فوراً!**
     """)
     
-    if st.button("بدء الاختبار الآن", type="primary"):
-        st.session_state.started = True
-        st.session_state.end_time = time.time() + (2 * 60 * 60) # ساعتان
-        st.query_params.clear()
-        # إضافة حيلة صغيرة في الرابط ليعرف الـ JS أن الاختبار بدأ ويراقب الشاشة
-        st.query_params["started"] = "true" 
-        st.rerun()
+    # الزر السحري المربوط مباشرة بالجافاسكربت للامتلاء الفوري
+    st.markdown('<button class="custom-start-btn" onclick="startQuizAndFullscreen()">اضغط هنا لبدء الاختبار وملء الشاشة فوراً 🚀</button>', unsafe_allow_html=True)
 
 # 5. واجهة سير الاختبار النشط
 elif st.session_state.started and st.session_state.current_index < len(questions):
@@ -198,7 +225,7 @@ elif st.session_state.started and st.session_state.current_index < len(questions
         else:
             st.error("يرجى تحديد اختيار واحد أولاً لتتمكن من الانتقال.")
 
-# 6. واجهة النتيجة الكلية والنهائية للاختبار
+# 6. واجهة النتيجة الكلية
 else:
     st.title("🏆 تم اكتمال الاختبار بنجاح")
     st.write("---")
