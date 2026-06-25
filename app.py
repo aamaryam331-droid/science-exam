@@ -9,7 +9,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# 1. إدارة حالة الاختبار (Session State)
+# 1. إدارة حالة الاختبار الثابتة (Session State)
 if 'started' not in st.session_state:
     st.session_state.started = False
 if 'current_index' not in st.session_state:
@@ -21,21 +21,10 @@ if 'end_time' not in st.session_state:
 if 'cheated' not in st.session_state:
     st.session_state.cheated = False
 
-# استقبال إشارات الـ JavaScript
-query_params = st.query_params
-if "violation" in query_params and query_params["violation"] == "true":
-    st.session_state.cheated = True
-
-if "go_to_quiz" in query_params and query_params["go_to_quiz"] == "true" and not st.session_state.started:
-    st.session_state.started = True
-    st.session_state.end_time = time.time() + (2 * 60 * 60) # ساعتان
-    st.query_params.clear()
-    st.query_params["in_quiz"] = "true"
-    st.rerun()
-
-# 2. حقن التنسيقات وكود ملء الشاشة الفوري المربوط بنقرة الزر
+# 2. حقن التنسيقات وكود ملء الشاشة والمراقبة الأمنية المستقرة
 st.markdown("""
     <style>
+    /* منع تحديد النصوص ونسخ الأسئلة */
     body, .stApp {
         -webkit-user-select: none;
         -moz-user-select: none;
@@ -65,7 +54,7 @@ st.markdown("""
         background-color: #28a745;
         color: white;
         border: none;
-        padding: 12px;
+        padding: 15px;
         font-size: 18px;
         font-weight: bold;
         border-radius: 8px;
@@ -79,47 +68,53 @@ st.markdown("""
     </style>
 
     <script>
-    // دالة لتشغيل ملء الشاشة فوراً عند نقر الزر
+    // دالة لتشغيل ملء الشاشة فوراً عند نقر الزر الأخضر
     function startQuizAndFullscreen() {
         var docEl = window.parent.document.documentElement;
         if (docEl.requestFullscreen) { docEl.requestFullscreen(); }
         else if (docEl.mozRequestFullScreen) { docEl.mozRequestFullScreen(); }
         else if (docEl.webkitRequestFullscreen) { docEl.webkitRequestFullscreen(); }
         else if (docEl.msRequestFullscreen) { docEl.msRequestFullscreen(); }
-        
-        // إرسال إشارة للبايثون لبدء عرض الأسئلة
-        setTimeout(function(){
-            window.parent.postMessage({type: 'streamlit:set_query_params', query_params: {go_to_quiz: 'true'}}, '*');
-        }, 300);
     }
 
-    // مراقبة الخروج من ملء الشاشة أو تغيير التبويب أثناء الاختبار
+    // مراقبة الخروج من وضع ملء الشاشة أثناء الاختبار
     function checkSecurity() {
-        if (!document.fullscreenElement && !document.webkitFullscreenElement && !document.mozFullScreenElement && !document.msFullscreenElement) {
-            triggerViolation();
+        if (!window.parent.document.fullscreenElement && 
+            !window.parent.document.webkitFullscreenElement && 
+            !window.parent.document.mozFullScreenElement && 
+            !window.parent.document.msFullscreenElement) {
+            
+            // إرسال إشارة الزر المخفي في بايثون عند الخروج
+            var cheatBtn = window.parent.document.querySelector('button[aria-label="trigger_security_block"]');
+            if (cheatBtn) {
+                cheatBtn.click();
+            }
         }
     }
 
-    function triggerViolation() {
-        if (window.location.href.includes("in_quiz=true")) {
-            window.parent.postMessage({type: 'streamlit:set_query_params', query_params: {violation: 'true'}}, '*');
-        }
-    }
-
-    document.addEventListener('fullscreenchange', checkSecurity);
-    document.addEventListener('webkitfullscreenchange', checkSecurity);
-    document.addEventListener('mozfullscreenchange', checkSecurity);
-    document.addEventListener('MSFullscreenChange', checkSecurity);
-    
+    // مراقبة تغيير التبويب للغش
     document.addEventListener('visibilitychange', function() {
         if (document.hidden) {
-            triggerViolation();
+            var cheatBtn = window.parent.document.querySelector('button[aria-label="trigger_security_block"]');
+            if (cheatBtn) { cheatBtn.click(); }
         }
     });
+
+    // ربط أحداث تغيير الشاشة بالمتصفح الرئيسي
+    window.parent.document.addEventListener('fullscreenchange', checkSecurity);
+    window.parent.document.addEventListener('webkitfullscreenchange', checkSecurity);
+    window.parent.document.addEventListener('mozfullscreenchange', checkSecurity);
+    window.parent.document.addEventListener('MSFullscreenChange', checkSecurity);
     </script>
 """, unsafe_allow_html=True)
 
-# مصفوفة الأسئلة الـ 25
+# زر أمني مخفي تستدعيه لغة JavaScript فوراً عند رصد مخالفة أو خروج
+if st.button("trigger_security_block", key="sec_block", help="hidden"):
+    if st.session_state.started:
+        st.session_state.cheated = True
+        st.rerun()
+
+# مصفوفة الأسئلة الـ 25 المعتمدة من الهيكل الوزاري المرفق
 questions = [
     {"q": "Which statement best describes particles in a solid?", "options": ["Particles move freely past each other.", "Particles can be compressed into a smaller space.", "Particles take the shape of their container.", "Particles are packed closely together."], "answer": 3},
     {"q": "Which state of matter has a definite volume but changes its shape to match its container?", "options": ["Liquid", "Solid", "Plasma", "Gas"], "answer": 0},
@@ -148,24 +143,23 @@ questions = [
     {"q": "Using fewer materials to produce less waste in the first place represents which action?", "options": ["Reduce", "Reuse", "Recycle", "Restore"], "answer": 0}
 ]
 
-# 3. شاشة الحظر الأمني القسري
+# 3. واجهة شاشة القفل الأمني الفوري عند الخروج
 if st.session_state.cheated:
     st.error("🚨 تـنـبـيـه أمنـي نـظـامـي")
     st.subheader("تم إلغاء وضع ملء الشاشة أثناء الاختبار.")
     st.markdown("""
     **لقد قمت بمغادرة وضع ملء الشاشة أو تصفح نافذة أخرى أثناء سير الاختبار.**
     
-    حسب التعليمات الوزارية، تم إنهاء جلستك الحالية وإلغاء جلستك فوراً لحماية نزاهة التقييم.
+    حسب التعليمات الوزارية، تم إنهاء جلستك الحالية وإلغاء اختبارك فوراً لحماية نزاهة التقييم.
     """)
-    if st.button("إعادة تحميل الصفحة والبدء من جديد 🔄"):
-        st.query_params.clear()
+    if st.button("إعادة تشغيل الاختبار والبدء من جديد 🔄"):
         st.session_state.started = False
         st.session_state.current_index = 0
         st.session_state.score = 0
         st.session_state.cheated = False
         st.rerun()
 
-# 4. واجهة التعليمات مع زر البدء الجافاسكربتي الفوري
+# 4. واجهة البدء والتعليمات الوزارية
 elif not st.session_state.started:
     st.title("🏛️ بوابة الاختبارات الوزارية التجريبية")
     st.subheader("مرحباً بك في نظام التقييم المحاكي للاختبارات الرسمية")
@@ -177,8 +171,14 @@ elif not st.session_state.started:
     * أي محاولة للخروج من وضع ملء الشاشة (الضغط على Esc)، أو تغيير التبويب للبحث، ستؤدي إلى **إلغاء اختبارك وظهور شاشة التحذير الأمني فوراً!**
     """)
     
-    # الزر السحري المربوط مباشرة بالجافاسكربت للامتلاء الفوري
-    st.markdown('<button class="custom-start-btn" onclick="startQuizAndFullscreen()">اضغط هنا لبدء الاختبار وملء الشاشة فوراً 🚀</button>', unsafe_allow_html=True)
+    # الزر الأخضر الذي يفجر ملء الشاشة فوراً
+    st.markdown('<button class="custom-start-btn" onclick="startQuizAndFullscreen()">اضغط هنا لتفعيل ملء الشاشة وبدء الاختبار فوراً 🚀</button>', unsafe_allow_html=True)
+    
+    # زر بايثون التكميلي ينقر عليه المستخدم تحت الزر الأخضر لبدء عرض الأسئلة بأمان واستقرار
+    if st.button("تأكيد الدخول للامتحان ➡️", type="primary"):
+        st.session_state.started = True
+        st.session_state.end_time = time.time() + (2 * 60 * 60) # ساعتان
+        st.rerun()
 
 # 5. واجهة سير الاختبار النشط
 elif st.session_state.started and st.session_state.current_index < len(questions):
@@ -225,7 +225,7 @@ elif st.session_state.started and st.session_state.current_index < len(questions
         else:
             st.error("يرجى تحديد اختيار واحد أولاً لتتمكن من الانتقال.")
 
-# 6. واجهة النتيجة الكلية
+# 6. واجهة النتيجة الكلية والنهائية
 else:
     st.title("🏆 تم اكتمال الاختبار بنجاح")
     st.write("---")
@@ -246,7 +246,6 @@ else:
         st.error("تنبيه: نتيجتك أقل من درجة النجاح المطلوبة (50%).")
         
     if st.button("إعادة محاولة الاختبار من جديد"):
-        st.query_params.clear()
         st.session_state.started = False
         st.session_state.current_index = 0
         st.session_state.score = 0
